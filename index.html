@@ -217,6 +217,12 @@
                         </select>
                     </div>
 
+                    <!-- Manual Cloud Refresh Button (Visible when Firebase URL is configured) -->
+                    <button onclick="manualRefreshCloud()" id="refreshCloudBtn" class="hidden px-3 py-2 rounded-xl bg-teal-600 hover:bg-teal-500 text-white text-xs font-semibold items-center gap-1.5 transition shadow-sm border border-teal-400/40" title="Ambil Data Terbaru dari Cloud">
+                        <i class="fa-solid fa-rotate" id="refreshCloudIcon"></i>
+                        <span class="hidden sm:inline">Sinkron</span>
+                    </button>
+
                     <!-- Role / Auth Mode Toggle Desktop -->
                     <button onclick="toggleRoleModal()" id="desktopAuthBtn" class="hidden md:flex px-3.5 py-2 rounded-xl text-xs font-semibold items-center gap-2 transition shadow-sm bg-white/15 hover:bg-white/25 border border-white/20">
                         <i class="fa-solid fa-eye" id="desktopAuthIcon"></i>
@@ -1033,6 +1039,8 @@
         // ==========================================
         const STORAGE_KEY = 'kas_forum_puskesmas_cirebon_2027_v2';
         const START_YEAR = 2027;
+        // URL Firebase Realtime Database resmi untuk sinkronisasi online otomatis seluruh anggota
+        const DEFAULT_FIREBASE_URL = 'https://kas-forumkomunikasi-kapusk-default-rtdb.asia-southeast1.firebasedatabase.app';
         const MONTHS_ID = [
             'Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni',
             'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember'
@@ -1107,10 +1115,11 @@
         // ==========================================
         // 2. INITIALIZATION & STORAGE MANAGEMENT
         // ==========================================
-        window.onload = function() {
+        window.onload = async function() {
             loadStateFromStorage();
             setupInitialUI();
             refreshAllViews();
+            await loadFromFirebaseIfConfigured(true);
         };
 
         function createDefaultSeedData() {
@@ -1172,7 +1181,7 @@
                     chairNip: '',
                     treasurerName: 'Bendahara Forum Puskesmas',
                     treasurerNip: '',
-                    firebaseUrl: ''
+                    firebaseUrl: DEFAULT_FIREBASE_URL
                 },
                 members: JSON.parse(JSON.stringify(INITIAL_PUSKESMAS)),
                 dues: sampleDues,
@@ -1187,14 +1196,18 @@
                     const parsed = JSON.parse(raw);
                     const defaultData = createDefaultSeedData();
                     appState = {
-                        settings: { ...defaultData.settings, ...(parsed.settings || {}) },
+                        settings: {
+                            ...defaultData.settings,
+                            ...(parsed.settings || {}),
+                            firebaseUrl: (parsed.settings && parsed.settings.firebaseUrl) ? parsed.settings.firebaseUrl : DEFAULT_FIREBASE_URL
+                        },
                         members: Array.isArray(parsed.members) && parsed.members.length > 0 ? parsed.members : defaultData.members,
                         dues: parsed.dues || {},
                         transactions: Array.isArray(parsed.transactions) ? parsed.transactions : []
                     };
                 } else {
                     appState = createDefaultSeedData();
-                    saveStateToStorage();
+                    saveStateToStorage(false);
                 }
             } catch (err) {
                 console.error('Gagal memuat data lokal:', err);
@@ -1202,26 +1215,91 @@
             }
         }
 
-        function saveStateToStorage() {
+        function saveStateToStorage(shouldPushCloud = true) {
             try {
                 localStorage.setItem(STORAGE_KEY, JSON.stringify(appState));
                 const now = new Date();
                 const timeStr = now.toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' });
                 document.getElementById('lastUpdatedLabel').textContent = `Tersimpan otomatis pukul ${timeStr}`;
-                syncToFirebaseIfConfigured();
+                if (shouldPushCloud) {
+                    syncToFirebaseIfConfigured();
+                }
             } catch (err) {
                 showToast('Gagal menyimpan data ke browser.', 'error');
             }
         }
 
-        async function syncToFirebaseIfConfigured() {
-            const url = (appState.settings.firebaseUrl || '').trim();
+        function getActiveFirebaseUrl() {
+            return (appState.settings.firebaseUrl || DEFAULT_FIREBASE_URL || '').trim();
+        }
+
+        function updateCloudControlsVisibility() {
+            const url = getActiveFirebaseUrl();
             const indicator = document.getElementById('syncIndicator');
-            if (!url) {
+            const refreshBtn = document.getElementById('refreshCloudBtn');
+            if (url) {
+                indicator.classList.remove('hidden');
+                indicator.classList.add('inline-flex');
+                refreshBtn.classList.remove('hidden');
+                refreshBtn.classList.add('flex');
+            } else {
                 indicator.classList.add('hidden');
                 indicator.classList.remove('inline-flex');
-                return;
+                refreshBtn.classList.add('hidden');
+                refreshBtn.classList.remove('flex');
             }
+        }
+
+        async function loadFromFirebaseIfConfigured(silent = false) {
+            const url = getActiveFirebaseUrl();
+            updateCloudControlsVisibility();
+            if (!url) return false;
+
+            const icon = document.getElementById('refreshCloudIcon');
+            if (icon) icon.classList.add('fa-spin');
+
+            try {
+                const cleanUrl = url.replace(/\/$/, '') + '/forum_kas_cirebon.json';
+                const res = await fetch(cleanUrl, { cache: 'no-store' });
+                if (!res.ok) throw new Error('HTTP ' + res.status);
+                const cloudData = await res.json();
+
+                if (cloudData && cloudData.settings && Array.isArray(cloudData.members)) {
+                    appState = {
+                        ...cloudData,
+                        settings: {
+                            ...cloudData.settings,
+                            firebaseUrl: url
+                        }
+                    };
+                    localStorage.setItem(STORAGE_KEY, JSON.stringify(appState));
+                    refreshAllViews();
+                    const now = new Date();
+                    const timeStr = now.toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' });
+                    document.getElementById('lastUpdatedLabel').textContent = `Tersinkron Cloud pukul ${timeStr}`;
+                    if (!silent) showToast('Data terbaru berhasil dimuat dari Cloud.', 'success');
+                    return true;
+                } else {
+                    if (!silent) showToast('Database Cloud masih kosong. Silakan simpan pengaturan/data dari Admin.', 'info');
+                    return false;
+                }
+            } catch (e) {
+                console.warn('Gagal memuat data Cloud:', e);
+                if (!silent) showToast('Gagal terhubung ke Cloud. Periksa URL Firebase.', 'error');
+                return false;
+            } finally {
+                if (icon) icon.classList.remove('fa-spin');
+            }
+        }
+
+        async function manualRefreshCloud() {
+            await loadFromFirebaseIfConfigured(false);
+        }
+
+        async function syncToFirebaseIfConfigured() {
+            const url = getActiveFirebaseUrl();
+            updateCloudControlsVisibility();
+            if (!url) return;
             try {
                 const cleanUrl = url.replace(/\/$/, '') + '/forum_kas_cirebon.json';
                 await fetch(cleanUrl, {
@@ -1229,8 +1307,6 @@
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify(appState)
                 });
-                indicator.classList.remove('hidden');
-                indicator.classList.add('inline-flex');
             } catch (e) {
                 console.warn('Sinkronisasi cloud dilewati:', e);
             }
