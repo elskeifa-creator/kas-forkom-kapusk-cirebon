@@ -197,7 +197,7 @@
                     </div>
 
                     <!-- Mobile Mode Toggle -->
-                    <button onclick="toggleRoleModal()" id="mobileAuthBtn" class="md:hidden px-3 py-2 rounded-xl text-xs font-semibold flex items-center gap-1.5 transition shadow-sm bg-white/15 hover:bg-white/25 border border-white/20">
+                    <button type="button" onclick="toggleRoleModal()" id="mobileAuthBtn" class="md:hidden px-3 py-2 rounded-xl text-xs font-semibold flex items-center gap-1.5 transition shadow-sm bg-white/15 hover:bg-white/25 border border-white/20">
                         <i class="fa-solid fa-eye" id="mobileAuthIcon"></i>
                         <span id="mobileAuthText">Mode Lihat</span>
                     </button>
@@ -218,19 +218,19 @@
                     </div>
 
                     <!-- Manual Cloud Refresh Button (Visible when Firebase URL is configured) -->
-                    <button onclick="manualRefreshCloud()" id="refreshCloudBtn" class="hidden px-3 py-2 rounded-xl bg-teal-600 hover:bg-teal-500 text-white text-xs font-semibold items-center gap-1.5 transition shadow-sm border border-teal-400/40" title="Ambil Data Terbaru dari Cloud">
+                    <button type="button" onclick="manualRefreshCloud()" id="refreshCloudBtn" class="hidden px-3 py-2 rounded-xl bg-teal-600 hover:bg-teal-500 text-white text-xs font-semibold items-center gap-1.5 transition shadow-sm border border-teal-400/40" title="Ambil Data Terbaru dari Cloud">
                         <i class="fa-solid fa-rotate" id="refreshCloudIcon"></i>
                         <span class="hidden sm:inline">Sinkron</span>
                     </button>
 
                     <!-- Role / Auth Mode Toggle Desktop -->
-                    <button onclick="toggleRoleModal()" id="desktopAuthBtn" class="hidden md:flex px-3.5 py-2 rounded-xl text-xs font-semibold items-center gap-2 transition shadow-sm bg-white/15 hover:bg-white/25 border border-white/20">
+                    <button type="button" onclick="toggleRoleModal()" id="desktopAuthBtn" class="hidden md:flex px-3.5 py-2 rounded-xl text-xs font-semibold items-center gap-2 transition shadow-sm bg-white/15 hover:bg-white/25 border border-white/20">
                         <i class="fa-solid fa-eye" id="desktopAuthIcon"></i>
                         <span id="desktopAuthText">Mode Lihat (Publik)</span>
                     </button>
 
                     <!-- Settings Button (Bendahara & Admin) -->
-                    <button onclick="openSettingsModal()" id="settingsBtn" class="hidden px-3 py-2 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-900 text-xs font-bold items-center gap-1.5 transition shadow-sm" title="Pengaturan Sistem">
+                    <button type="button" onclick="openSettingsModal()" id="settingsBtn" class="hidden px-3 py-2 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-900 text-xs font-bold items-center gap-1.5 transition shadow-sm" title="Pengaturan Sistem">
                         <i class="fa-solid fa-gear"></i>
                         <span class="hidden sm:inline">Pengaturan</span>
                     </button>
@@ -729,12 +729,12 @@
             </div>
 
             <!-- Form for Public vs PIN Roles -->
-            <form onsubmit="handleRoleLogin(event)" class="space-y-4">
+            <form onsubmit="handleRoleLogin(event)" class="space-y-4" novalidate>
                 <input type="hidden" id="selectedRoleTarget" value="bendahara">
 
                 <div id="pinInputWrapper" class="space-y-1.5">
                     <label for="pinInput" class="block text-xs font-bold text-slate-700 text-center" id="pinInputLabel">Masukkan 6-Digit PIN</label>
-                    <input type="password" id="pinInput" maxlength="6" inputmode="numeric" placeholder="••••••" class="w-full text-center tracking-[0.5em] font-bold text-xl py-3 border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-emerald-600">
+                    <input type="password" id="pinInput" maxlength="6" inputmode="numeric" autocomplete="off" placeholder="••••••" class="w-full text-center tracking-[0.5em] font-bold text-xl py-3 border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-emerald-600">
                 </div>
 
                 <div class="flex gap-2">
@@ -1038,6 +1038,7 @@
         // 1. INITIAL DATA & CONSTANTS
         // ==========================================
         const STORAGE_KEY = 'kas_forum_puskesmas_cirebon_2027_v2';
+        const SESSION_ROLE_KEY = 'kas_forum_puskesmas_active_role';
         const START_YEAR = 2027;
         // URL Firebase Realtime Database resmi untuk sinkronisasi online otomatis seluruh anggota
         const DEFAULT_FIREBASE_URL = 'https://kas-forumkomunikasi-kapusk-default-rtdb.asia-southeast1.firebasedatabase.app';
@@ -1115,12 +1116,27 @@
         // ==========================================
         // 2. INITIALIZATION & STORAGE MANAGEMENT
         // ==========================================
-        window.onload = async function() {
+        function initApp() {
+            if (window.__appInitialized) return;
+            window.__appInitialized = true;
+
             loadStateFromStorage();
+            // Pulihkan sesi peran aktif (jika baru saja refresh halaman)
+            const savedRole = sessionStorage.getItem(SESSION_ROLE_KEY);
+            if (savedRole === 'bendahara' || savedRole === 'admin') {
+                currentRole = savedRole;
+            }
             setupInitialUI();
             refreshAllViews();
-            await loadFromFirebaseIfConfigured(true);
-        };
+            loadFromFirebaseIfConfigured(true);
+        }
+
+        if (document.readyState === 'loading') {
+            document.addEventListener('DOMContentLoaded', initApp);
+        } else {
+            initApp();
+        }
+        window.onload = initApp;
 
         function createDefaultSeedData() {
             const sampleDues = {};
@@ -1192,21 +1208,24 @@
         function loadStateFromStorage() {
             try {
                 const raw = localStorage.getItem(STORAGE_KEY);
+                const defaultData = createDefaultSeedData();
                 if (raw) {
                     const parsed = JSON.parse(raw);
-                    const defaultData = createDefaultSeedData();
+                    const rawSettings = parsed.settings || {};
                     appState = {
                         settings: {
                             ...defaultData.settings,
-                            ...(parsed.settings || {}),
-                            firebaseUrl: (parsed.settings && parsed.settings.firebaseUrl) ? parsed.settings.firebaseUrl : DEFAULT_FIREBASE_URL
+                            ...rawSettings,
+                            bendaharaPin: String(rawSettings.bendaharaPin || defaultData.settings.bendaharaPin).trim(),
+                            adminPin: String(rawSettings.adminPin || defaultData.settings.adminPin).trim(),
+                            firebaseUrl: (rawSettings.firebaseUrl) ? rawSettings.firebaseUrl : DEFAULT_FIREBASE_URL
                         },
                         members: Array.isArray(parsed.members) && parsed.members.length > 0 ? parsed.members : defaultData.members,
                         dues: parsed.dues || {},
                         transactions: Array.isArray(parsed.transactions) ? parsed.transactions : []
                     };
                 } else {
-                    appState = createDefaultSeedData();
+                    appState = defaultData;
                     saveStateToStorage(false);
                 }
             } catch (err) {
@@ -1220,7 +1239,7 @@
                 localStorage.setItem(STORAGE_KEY, JSON.stringify(appState));
                 const now = new Date();
                 const timeStr = now.toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' });
-                document.getElementById('lastUpdatedLabel').textContent = `Tersimpan otomatis pukul ${timeStr}`;
+                document.getElementById('lastUpdatedLabel').textContent = `Tersimpan lokal pukul ${timeStr}`;
                 if (shouldPushCloud) {
                     syncToFirebaseIfConfigured();
                 }
@@ -1265,12 +1284,18 @@
                 const cloudData = await res.json();
 
                 if (cloudData && cloudData.settings && Array.isArray(cloudData.members)) {
+                    const defaultData = createDefaultSeedData();
                     appState = {
-                        ...cloudData,
                         settings: {
+                            ...defaultData.settings,
                             ...cloudData.settings,
+                            bendaharaPin: String(cloudData.settings.bendaharaPin || defaultData.settings.bendaharaPin).trim(),
+                            adminPin: String(cloudData.settings.adminPin || defaultData.settings.adminPin).trim(),
                             firebaseUrl: url
-                        }
+                        },
+                        members: cloudData.members.length > 0 ? cloudData.members : defaultData.members,
+                        dues: cloudData.dues || {},
+                        transactions: Array.isArray(cloudData.transactions) ? cloudData.transactions : []
                     };
                     localStorage.setItem(STORAGE_KEY, JSON.stringify(appState));
                     refreshAllViews();
@@ -1280,12 +1305,12 @@
                     if (!silent) showToast('Data terbaru berhasil dimuat dari Cloud.', 'success');
                     return true;
                 } else {
-                    if (!silent) showToast('Database Cloud masih kosong. Silakan simpan pengaturan/data dari Admin.', 'info');
+                    if (!silent) showToast('Database Cloud masih kosong. Silakan simpan data dari Admin/Bendahara.', 'info');
                     return false;
                 }
             } catch (e) {
                 console.warn('Gagal memuat data Cloud:', e);
-                if (!silent) showToast('Gagal terhubung ke Cloud. Periksa URL Firebase.', 'error');
+                if (!silent) showToast('Gagal terhubung ke Cloud. Periksa Rules Firebase (.read / .write = true).', 'error');
                 return false;
             } finally {
                 if (icon) icon.classList.remove('fa-spin');
@@ -1302,13 +1327,20 @@
             if (!url) return;
             try {
                 const cleanUrl = url.replace(/\/$/, '') + '/forum_kas_cirebon.json';
-                await fetch(cleanUrl, {
+                const res = await fetch(cleanUrl, {
                     method: 'PUT',
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify(appState)
                 });
+                if (!res.ok) {
+                    throw new Error('HTTP ' + res.status);
+                }
+                const now = new Date();
+                const timeStr = now.toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' });
+                document.getElementById('lastUpdatedLabel').textContent = `Tersimpan & Tersinkron Cloud pukul ${timeStr}`;
             } catch (e) {
-                console.warn('Sinkronisasi cloud dilewati:', e);
+                console.warn('Sinkronisasi cloud gagal:', e);
+                showToast('Tersimpan di perangkat ini, namun gagal kirim ke Cloud (cek Rules Firebase).', 'error');
             }
         }
 
@@ -1388,12 +1420,15 @@
         }
 
         function handleRoleLogin(e) {
-            e.preventDefault();
+            if (e) e.preventDefault();
             const targetRole = document.getElementById('selectedRoleTarget').value;
-            const enteredPin = document.getElementById('pinInput').value.trim();
+            const enteredPin = String(document.getElementById('pinInput').value || '').trim();
+            const activeBendaharaPin = String(appState.settings.bendaharaPin || '112233').trim();
+            const activeAdminPin = String(appState.settings.adminPin || '123456').trim();
 
             if (targetRole === 'public') {
                 currentRole = 'public';
+                sessionStorage.removeItem(SESSION_ROLE_KEY);
                 updateRoleUI();
                 refreshAllViews();
                 closeModal('roleAuthModal');
@@ -1402,8 +1437,14 @@
             }
 
             if (targetRole === 'bendahara') {
-                if (enteredPin === appState.settings.bendaharaPin) {
+                if (!enteredPin) {
+                    showToast('Silakan masukkan 6-digit PIN Bendahara.', 'error');
+                    document.getElementById('pinInput').focus();
+                    return;
+                }
+                if (enteredPin === activeBendaharaPin) {
                     currentRole = 'bendahara';
+                    sessionStorage.setItem(SESSION_ROLE_KEY, 'bendahara');
                     updateRoleUI();
                     refreshAllViews();
                     closeModal('roleAuthModal');
@@ -1417,8 +1458,14 @@
             }
 
             if (targetRole === 'admin') {
-                if (enteredPin === appState.settings.adminPin) {
+                if (!enteredPin) {
+                    showToast('Silakan masukkan 6-digit PIN Administrator.', 'error');
+                    document.getElementById('pinInput').focus();
+                    return;
+                }
+                if (enteredPin === activeAdminPin) {
                     currentRole = 'admin';
+                    sessionStorage.setItem(SESSION_ROLE_KEY, 'admin');
                     updateRoleUI();
                     refreshAllViews();
                     closeModal('roleAuthModal');
